@@ -21,15 +21,13 @@ use crate::hotkey::macos_tap::{MacosEventTap, open_accessibility_settings};
 use crate::storage::config::{LanguageMode, UserConfig};
 use crate::ui::macos::widgets::{
     DictorBadgeView, DictorButtonView, DictorCardView, DictorDropView, DictorKeycapsView,
-    DictorMeterView, DictorProgressView, DictorSegmentedView, DictorSelectorView, DictorSwitchView,
-    MacButtonStyle, MacIconKind, add_label, add_styled_label, current_palette, rect,
-    style_window_chrome,
+    DictorMeterView, DictorSegmentedView, DictorSelectorView, DictorSwitchView, MacButtonStyle,
+    MacIconKind, add_label, add_styled_label, current_palette, rect, style_window_chrome,
 };
 use crate::ui::theme::{
     SettingsLayoutMetrics, hotkey_keycaps, language_segment_label, smooth_level,
     trigger_mode_segment_label,
 };
-use crate::update::UpdateStatus;
 
 pub static HOTKEY_CAPTURE_RX: Mutex<Option<crossbeam_channel::Receiver<(u32, bool)>>> =
     Mutex::new(None);
@@ -42,9 +40,6 @@ pub enum SettingsAction {
     ExitRequested,
     OpenImport,
     DroppedAudio(Result<PathBuf, String>),
-    CheckUpdates,
-    InstallUpdate,
-    OpenReleaseNotes,
 }
 
 struct SettingsState {
@@ -58,7 +53,6 @@ struct SettingsState {
     capture_any_key_down: bool,
     last_ax_trusted: Option<bool>,
     last_ax_open_at: Option<Instant>,
-    update_status: UpdateStatus,
     action_tx: Sender<SettingsAction>,
     wake: crate::ui::macos::WakeHandle,
     mtm: MainThreadMarker,
@@ -77,11 +71,6 @@ struct SettingsState {
     sw_live: Retained<DictorSwitchView>,
     sw_sound: Retained<DictorSwitchView>,
     sw_autostart: Retained<DictorSwitchView>,
-    sw_auto_updates: Retained<DictorSwitchView>,
-    lbl_update_status: Retained<NSTextField>,
-    progress_update: Retained<DictorProgressView>,
-    btn_update: Retained<DictorButtonView>,
-    btn_release_notes: Retained<DictorButtonView>,
 }
 
 struct SettingsTargetIvars {
@@ -180,7 +169,7 @@ impl SettingsWindow {
         mtm: MainThreadMarker,
     ) -> Result<Self, String> {
         let w = SettingsLayoutMetrics::WIDTH as f64; // 460
-        let h = 560.0_f64;
+        let h = 526.0_f64;
         let pad = SettingsLayoutMetrics::PAD_X as f64;
         let cw = w - pad * 2.0; // 428
         let r_card = SettingsLayoutMetrics::CARD_RADIUS as f64;
@@ -396,10 +385,19 @@ impl SettingsWindow {
         );
         card2.addSubview(&btn_mic_test);
 
-        // Карточка 3: Система и обновления
-        let card3 = DictorCardView::new(rect(pad, 340.0, cw, 166.0), r_card, mtm);
+        // Карточка 3: Система
+        let card3 = DictorCardView::new(rect(pad, 340.0, cw, 132.0), r_card, mtm);
         content.addSubview(&card3);
-        add_styled_label(&card3, "СИСТЕМА И ОБНОВЛЕНИЯ", rect(12.0, 8.0, 240.0, 16.0), 11.0, true, true, false, mtm);
+        add_styled_label(
+            &card3,
+            "СИСТЕМА",
+            rect(12.0, 8.0, 240.0, 16.0),
+            11.0,
+            true,
+            true,
+            false,
+            mtm,
+        );
 
         let make_switch = |y: f64, label: &str, on: bool, cb: Box<dyn Fn(bool)>| -> Retained<DictorSwitchView> {
             add_label(&card3, label, rect(12.0, y + 1.0, cw - 70.0, 20.0), false, mtm);
@@ -447,70 +445,21 @@ impl SettingsWindow {
                 }
             }),
         );
-        let slot4 = state_slot.clone();
-        let sw_auto_updates = make_switch(
-            104.0,
-            "Автоматически проверять обновления",
-            initial_config.auto_check_updates,
-            Box::new(move |on| {
-                if let Some(rc) = slot4.borrow().as_ref() {
-                    let mut st = rc.borrow_mut();
-                    st.config.auto_check_updates = on;
-                    emit_config_update(&st);
-                }
-            }),
-        );
-
-        let lbl_update_status = add_styled_label(&card3, "", rect(12.0, 134.0, 224.0, 18.0), 11.5, false, true, false, mtm);
-        let progress_update = DictorProgressView::new(rect(12.0, 155.0, 224.0, 4.0), mtm);
-        progress_update.setHidden(true);
-        card3.addSubview(&progress_update);
-
-        let slot_upd = state_slot.clone();
-        let btn_update = DictorButtonView::new(
-            rect(cw - 184.0, 132.0, 90.0, 22.0),
-            "Проверить",
-            MacButtonStyle::Subtle,
-            None,
-            Box::new(move || {
-                if let Some(st_rc) = slot_upd.borrow().as_ref() {
-                    let st = st_rc.borrow();
-                    if !st.update_status.is_busy() {
-                        let act = if st.update_status.available_target().is_some() {
-                            SettingsAction::InstallUpdate
-                        } else {
-                            SettingsAction::CheckUpdates
-                        };
-                        let _ = st.action_tx.send(act);
-                        st.wake.post();
-                    }
-                }
-            }),
+        add_styled_label(
+            &card3,
+            concat!("Версия v", env!("CARGO_PKG_VERSION")),
+            rect(12.0, 108.0, cw - 24.0, 18.0),
+            11.5,
+            false,
+            true,
+            false,
             mtm,
         );
-        card3.addSubview(&btn_update);
-
-        let slot_rn = state_slot.clone();
-        let btn_release_notes = DictorButtonView::new(
-            rect(cw - 90.0, 132.0, 78.0, 22.0),
-            "Что нового",
-            MacButtonStyle::Subtle,
-            None,
-            Box::new(move || {
-                if let Some(st_rc) = slot_rn.borrow().as_ref() {
-                    let st = st_rc.borrow();
-                    let _ = st.action_tx.send(SettingsAction::OpenReleaseNotes);
-                    st.wake.post();
-                }
-            }),
-            mtm,
-        );
-        card3.addSubview(&btn_release_notes);
 
         // Футер
         let slot_imp = state_slot.clone();
         let btn_import = DictorButtonView::new(
-            rect(pad, 516.0, 168.0, 32.0),
+            rect(pad, 482.0, 168.0, 32.0),
             "Распознать аудио…",
             MacButtonStyle::Secondary,
             Some(MacIconKind::AudioFile),
@@ -527,7 +476,7 @@ impl SettingsWindow {
 
         let slot_exit = state_slot.clone();
         let btn_exit = DictorButtonView::new(
-            rect(w - pad - 208.0, 516.0, 92.0, 32.0),
+            rect(w - pad - 208.0, 482.0, 92.0, 32.0),
             "Выход",
             MacButtonStyle::GhostDanger,
             None,
@@ -544,7 +493,7 @@ impl SettingsWindow {
 
         let slot_min = state_slot.clone();
         let btn_minimize = DictorButtonView::new(
-            rect(w - pad - 108.0, 516.0, 108.0, 32.0),
+            rect(w - pad - 108.0, 482.0, 108.0, 32.0),
             "Скрыть",
             MacButtonStyle::Primary,
             None,
@@ -570,7 +519,6 @@ impl SettingsWindow {
             capture_any_key_down: false,
             last_ax_trusted: None,
             last_ax_open_at: None,
-            update_status: UpdateStatus::Idle,
             action_tx,
             wake,
             mtm,
@@ -588,11 +536,6 @@ impl SettingsWindow {
             sw_live,
             sw_sound,
             sw_autostart,
-            sw_auto_updates,
-            lbl_update_status,
-            progress_update,
-            btn_update,
-            btn_release_notes,
         }));
         *state_slot.borrow_mut() = Some(state.clone());
         *target.ivars().state.borrow_mut() = Some(state.clone());
@@ -655,12 +598,6 @@ impl SettingsWindow {
         st.btn_mic_test.set_title("Проверить");
         st.btn_mic_test.set_style(MacButtonStyle::Secondary);
         st.meter_mic.set_level(0.0, false);
-    }
-
-    pub fn set_update_status(&self, status: &UpdateStatus) {
-        let mut st = self.state.borrow_mut();
-        st.update_status = status.clone();
-        sync_update_controls(&st);
     }
 
     fn stop_capture_and_test(&self) {
@@ -870,34 +807,4 @@ fn sync_controls_from_state(st: &mut SettingsState) {
     st.sw_live.set_checked(st.config.show_live_text);
     st.sw_sound.set_checked(st.config.sound_cues);
     st.sw_autostart.set_checked(st.config.autostart);
-    st.sw_auto_updates.set_checked(st.config.auto_check_updates);
-    sync_update_controls(st);
-}
-
-fn sync_update_controls(st: &SettingsState) {
-    st.lbl_update_status
-        .setStringValue(&NSString::from_str(&st.update_status.settings_status_text()));
-    if let Some(pct) = st.update_status.download_percent() {
-        st.progress_update.setHidden(false);
-        st.progress_update.set_percent(pct);
-    } else {
-        st.progress_update.setHidden(true);
-        st.progress_update.set_percent(0);
-    }
-    let (btn_text, btn_enabled) = match &st.update_status {
-        UpdateStatus::Available(target) => (format!("Обновить {}", target.tag), true),
-        UpdateStatus::Checking { .. } => ("Проверка…".to_string(), false),
-        UpdateStatus::Downloading { .. } => ("Загрузка…".to_string(), false),
-        UpdateStatus::WaitingForIdle(_) => ("Ожидание…".to_string(), false),
-        UpdateStatus::Applying { .. } => ("Перезапуск…".to_string(), false),
-        _ => ("Проверить".to_string(), true),
-    };
-    st.btn_update.set_title(&btn_text);
-    st.btn_update.set_enabled(btn_enabled);
-    st.btn_update.set_style(if st.update_status.available_target().is_some() {
-        MacButtonStyle::Primary
-    } else {
-        MacButtonStyle::Subtle
-    });
-    let _ = &st.btn_release_notes;
 }

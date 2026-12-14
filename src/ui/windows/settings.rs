@@ -27,9 +27,9 @@ use windows::core::PCWSTR;
 
 use super::canvas::{
     ButtonStyle, CanvasResources, IconKind, RectF, apply_dwm_window_theme, brush, d2d_color,
-    detect_windows_theme, draw_button, draw_card, draw_icon, draw_keycaps, draw_progress_bar,
-    draw_segmented, draw_selector, draw_switch, draw_text, draw_vu_meter, request_mouse_leave,
-    scaled_window_size, segmented_rects, wide_null,
+    detect_windows_theme, draw_button, draw_card, draw_icon, draw_keycaps, draw_segmented,
+    draw_selector, draw_switch, draw_text, draw_vu_meter, request_mouse_leave, scaled_window_size,
+    segmented_rects, wide_null,
 };
 use crate::audio::capture::{AudioInputDeviceInfo, list_input_devices};
 use crate::hotkey::binding::{HotkeyBinding, ModifierKey, TriggerMode, VK_ESCAPE, is_modifier_vk};
@@ -39,7 +39,6 @@ use crate::ui::theme::{
     SettingsLayoutMetrics, ThemePalette, hotkey_keycaps, language_segment_label, smooth_level,
     trigger_mode_segment_label,
 };
-use crate::update::UpdateStatus;
 
 const SETTINGS_CLASS: &str = "TinyASRDesktopSettingsWnd";
 const TIMER_ANIM_ID: usize = 77;
@@ -55,9 +54,6 @@ pub enum SettingsAction {
     ExitRequested,
     OpenImport,
     DroppedAudio(Result<std::path::PathBuf, String>),
-    CheckUpdates,
-    InstallUpdate,
-    OpenReleaseNotes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,9 +66,6 @@ enum ControlId {
     SwitchLive,
     SwitchSound,
     SwitchAutostart,
-    SwitchAutoUpdates,
-    UpdateBtn,
-    ReleaseNotesBtn,
     ImportBtn,
     ExitBtn,
     MinimizeBtn,
@@ -95,13 +88,9 @@ struct SettingsLayout {
     vu_meter: RectF,
     btn_mic_test: RectF,
     card_system: RectF,
-    switch_rows: [RectF; 4],
-    switches: [RectF; 4],
-    divider_y: f32,
-    update_status: RectF,
-    update_progress: RectF,
-    btn_update: RectF,
-    btn_release_notes: RectF,
+    switch_rows: [RectF; 3],
+    switches: [RectF; 3],
+    version: RectF,
     btn_import: RectF,
     btn_exit: RectF,
     btn_minimize: RectF,
@@ -132,28 +121,22 @@ fn compute_settings_layout() -> SettingsLayout {
         vu_meter: RectF::xywh(inner_x + 62.0, 287.0, inner_w - 166.0, 10.0),
         btn_mic_test: RectF::xywh(inner_x + inner_w - 96.0, 280.0, 96.0, 26.0),
 
-        card_system: RectF::xywh(pad, 324.0, cw, 166.0),
+        card_system: RectF::xywh(pad, 324.0, cw, 132.0),
         switch_rows: [
             RectF::xywh(inner_x, 354.0, inner_w, 25.0),
             RectF::xywh(inner_x, 379.0, inner_w, 25.0),
             RectF::xywh(inner_x, 404.0, inner_w, 25.0),
-            RectF::xywh(inner_x, 429.0, inner_w, 25.0),
         ],
         switches: [
             RectF::xywh(inner_x + inner_w - 38.0, 356.5, 38.0, 20.0),
             RectF::xywh(inner_x + inner_w - 38.0, 381.5, 38.0, 20.0),
             RectF::xywh(inner_x + inner_w - 38.0, 406.5, 38.0, 20.0),
-            RectF::xywh(inner_x + inner_w - 38.0, 431.5, 38.0, 20.0),
         ],
-        divider_y: 458.0,
-        update_status: RectF::xywh(inner_x, 463.0, 224.0, 20.0),
-        update_progress: RectF::xywh(inner_x, 483.0, 224.0, 3.5),
-        btn_update: RectF::xywh(inner_x + inner_w - 172.0, 462.0, 90.0, 22.0),
-        btn_release_notes: RectF::xywh(inner_x + inner_w - 78.0, 462.0, 78.0, 22.0),
+        version: RectF::xywh(inner_x, 434.0, inner_w, 18.0),
 
-        btn_import: RectF::xywh(pad, 498.0, 168.0, 32.0),
-        btn_exit: RectF::xywh(w - pad - 208.0, 498.0, 92.0, 32.0),
-        btn_minimize: RectF::xywh(w - pad - 108.0, 498.0, 108.0, 32.0),
+        btn_import: RectF::xywh(pad, 464.0, 168.0, 32.0),
+        btn_exit: RectF::xywh(w - pad - 208.0, 464.0, 92.0, 32.0),
+        btn_minimize: RectF::xywh(w - pad - 108.0, 464.0, 108.0, 32.0),
     }
 }
 
@@ -181,18 +164,11 @@ fn hit_test_layout(layout: &SettingsLayout, x: f32, y: f32) -> Option<ControlId>
         ControlId::SwitchLive,
         ControlId::SwitchSound,
         ControlId::SwitchAutostart,
-        ControlId::SwitchAutoUpdates,
     ];
     for (row, id) in layout.switch_rows.iter().zip(switch_ids) {
         if row.contains(x, y) {
             return Some(id);
         }
-    }
-    if layout.btn_update.contains(x, y) {
-        return Some(ControlId::UpdateBtn);
-    }
-    if layout.btn_release_notes.contains(x, y) {
-        return Some(ControlId::ReleaseNotesBtn);
     }
     if layout.btn_import.contains(x, y) {
         return Some(ControlId::ImportBtn);
@@ -206,7 +182,7 @@ fn hit_test_layout(layout: &SettingsLayout, x: f32, y: f32) -> Option<ControlId>
     None
 }
 
-const FOCUS_ORDER: [ControlId; 12] = [
+const FOCUS_ORDER: [ControlId; 10] = [
     ControlId::HotkeyBtn,
     ControlId::ModeSeg(0),
     ControlId::LangSeg(0),
@@ -215,8 +191,6 @@ const FOCUS_ORDER: [ControlId; 12] = [
     ControlId::SwitchLive,
     ControlId::SwitchSound,
     ControlId::SwitchAutostart,
-    ControlId::SwitchAutoUpdates,
-    ControlId::UpdateBtn,
     ControlId::ImportBtn,
     ControlId::MinimizeBtn,
 ];
@@ -242,24 +216,22 @@ struct SettingsState {
     capture_held_mods: BTreeSet<ModifierKey>,
     capture_peak_mods: BTreeSet<ModifierKey>,
     capture_any_key_down: bool,
-    update_status: UpdateStatus,
     action_tx: Sender<SettingsAction>,
 
     hovered: Option<ControlId>,
     pressed: Option<ControlId>,
     focused: Option<ControlId>,
     tracking_mouse: bool,
-    switch_anim: [f32; 4],
+    switch_anim: [f32; 3],
     anim_timer_active: bool,
 }
 
 impl SettingsState {
-    fn switch_targets(&self) -> [f32; 4] {
+    fn switch_targets(&self) -> [f32; 3] {
         [
             if self.config.show_live_text { 1.0 } else { 0.0 },
             if self.config.sound_cues { 1.0 } else { 0.0 },
             if self.config.autostart { 1.0 } else { 0.0 },
-            if self.config.auto_check_updates { 1.0 } else { 0.0 },
         ]
     }
 
@@ -306,17 +278,6 @@ impl SettingsState {
         "Системный по умолчанию".to_string()
     }
 
-    fn update_btn_info(&self) -> (String, bool) {
-        match &self.update_status {
-            UpdateStatus::Available(target) => (format!("Обновить {}", target.tag), true),
-            UpdateStatus::Checking { .. } => ("Проверка…".to_string(), false),
-            UpdateStatus::Downloading { .. } => ("Загрузка…".to_string(), false),
-            UpdateStatus::WaitingForIdle(_) => ("Ожидание…".to_string(), false),
-            UpdateStatus::Applying { .. } => ("Перезапуск…".to_string(), false),
-            _ => ("Проверить".to_string(), true),
-        }
-    }
-
     fn refresh_theme(&mut self) {
         self.palette = ThemePalette::for_mode(detect_windows_theme());
         apply_dwm_window_theme(self.hwnd, &self.palette);
@@ -350,7 +311,6 @@ impl SettingsWindow {
                 if initial_config.show_live_text { 1.0 } else { 0.0 },
                 if initial_config.sound_cues { 1.0 } else { 0.0 },
                 if initial_config.autostart { 1.0 } else { 0.0 },
-                if initial_config.auto_check_updates { 1.0 } else { 0.0 },
             ];
 
             let state = Rc::new(RefCell::new(SettingsState {
@@ -368,7 +328,6 @@ impl SettingsWindow {
                 capture_held_mods: BTreeSet::new(),
                 capture_peak_mods: BTreeSet::new(),
                 capture_any_key_down: false,
-                update_status: UpdateStatus::Idle,
                 action_tx,
                 hovered: None,
                 pressed: None,
@@ -443,12 +402,6 @@ impl SettingsWindow {
         st.mic_testing = false;
         st.mic_level_smooth = 0.0;
         st.sync_anim_timer();
-        st.invalidate();
-    }
-
-    pub fn set_update_status(&self, status: &UpdateStatus) {
-        let mut st = self.state.borrow_mut();
-        st.update_status = status.clone();
         st.invalidate();
     }
 
@@ -682,28 +635,6 @@ fn activate_control(st: &mut SettingsState, id: ControlId) {
             st.sync_anim_timer();
             st.invalidate();
         }
-        ControlId::SwitchAutoUpdates => {
-            st.config.auto_check_updates = !st.config.auto_check_updates;
-            let _ = st
-                .action_tx
-                .send(SettingsAction::ConfigUpdated(st.config.clone()));
-            st.sync_anim_timer();
-            st.invalidate();
-        }
-        ControlId::UpdateBtn => {
-            let (_, enabled) = st.update_btn_info();
-            if enabled {
-                let act = if st.update_status.available_target().is_some() {
-                    SettingsAction::InstallUpdate
-                } else {
-                    SettingsAction::CheckUpdates
-                };
-                let _ = st.action_tx.send(act);
-            }
-        }
-        ControlId::ReleaseNotesBtn => {
-            let _ = st.action_tx.send(SettingsAction::OpenReleaseNotes);
-        }
         ControlId::ImportBtn => {
             let _ = st.action_tx.send(SettingsAction::OpenImport);
         }
@@ -906,24 +837,27 @@ fn paint_settings(st: &mut SettingsState) {
             &p,
         );
 
-        // Карточка 3: Система и обновления
+        // Карточка 3: Система
         draw_card(rt, l.card_system, SettingsLayoutMetrics::CARD_RADIUS, &p);
-        let sec3 = RectF::xywh(l.card_system.left + 12.0, l.card_system.top + 8.0, 240.0, 16.0);
-        draw_text(rt, "СИСТЕМА И ОБНОВЛЕНИЯ", &res.fmt_section, sec3, p.text_secondary);
+        let sec3 = RectF::xywh(
+            l.card_system.left + 12.0,
+            l.card_system.top + 8.0,
+            240.0,
+            16.0,
+        );
+        draw_text(rt, "СИСТЕМА", &res.fmt_section, sec3, p.text_secondary);
 
         let switch_labels = [
             "Живой текст на плавающей панели",
             "Звуковой сигнал начала и конца записи",
             "Запускать вместе с Windows",
-            "Автоматически проверять обновления",
         ];
         let switch_ids = [
             ControlId::SwitchLive,
             ControlId::SwitchSound,
             ControlId::SwitchAutostart,
-            ControlId::SwitchAutoUpdates,
         ];
-        for i in 0..4 {
+        for i in 0..3 {
             let row = l.switch_rows[i];
             let label_r = RectF {
                 left: row.left,
@@ -943,56 +877,12 @@ fn paint_settings(st: &mut SettingsState) {
             draw_switch(rt, l.switches[i], st.switch_anim[i], hovered, focused, &p);
         }
 
-        if let Some(div_b) = brush(rt, p.border) {
-            let div_r = RectF::xywh(
-                l.card_system.left + 12.0,
-                l.divider_y,
-                l.card_system.width() - 24.0,
-                1.0,
-            );
-            rt.FillRectangle(&div_r.to_d2d(), &div_b);
-        }
-
-        let status_txt = st.update_status.settings_status_text();
-        let status_col = match &st.update_status {
-            UpdateStatus::Available(_) => p.accent,
-            UpdateStatus::Error { .. } => p.danger,
-            _ => p.text_secondary,
-        };
-        draw_text(rt, &status_txt, &res.fmt_caption, l.update_status, status_col);
-        if let Some(pct) = st.update_status.download_percent() {
-            draw_progress_bar(rt, l.update_progress, pct, &p);
-        }
-
-        let (upd_label, upd_enabled) = st.update_btn_info();
-        let upd_style = if st.update_status.available_target().is_some() {
-            ButtonStyle::Primary
-        } else {
-            ButtonStyle::Subtle
-        };
-        draw_button(
+        draw_text(
             rt,
-            res,
-            l.btn_update,
-            &upd_label,
-            upd_style,
-            st.hovered == Some(ControlId::UpdateBtn),
-            st.focused == Some(ControlId::UpdateBtn),
-            !upd_enabled,
-            None,
-            &p,
-        );
-        draw_button(
-            rt,
-            res,
-            l.btn_release_notes,
-            "Что нового",
-            ButtonStyle::Subtle,
-            st.hovered == Some(ControlId::ReleaseNotesBtn),
-            st.focused == Some(ControlId::ReleaseNotesBtn),
-            false,
-            None,
-            &p,
+            concat!("Версия v", env!("CARGO_PKG_VERSION")),
+            &res.fmt_caption,
+            l.version,
+            p.text_secondary,
         );
 
         // Футер
