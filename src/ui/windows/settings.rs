@@ -66,6 +66,7 @@ enum ControlId {
     SwitchLive,
     SwitchSound,
     SwitchAutostart,
+    SwitchDeleteAfterTranscription,
     ImportBtn,
     ExitBtn,
     MinimizeBtn,
@@ -88,8 +89,8 @@ struct SettingsLayout {
     vu_meter: RectF,
     btn_mic_test: RectF,
     card_system: RectF,
-    switch_rows: [RectF; 3],
-    switches: [RectF; 3],
+    switch_rows: [RectF; 4],
+    switches: [RectF; 4],
     version: RectF,
     btn_import: RectF,
     btn_exit: RectF,
@@ -121,22 +122,24 @@ fn compute_settings_layout() -> SettingsLayout {
         vu_meter: RectF::xywh(inner_x + 62.0, 287.0, inner_w - 166.0, 10.0),
         btn_mic_test: RectF::xywh(inner_x + inner_w - 96.0, 280.0, 96.0, 26.0),
 
-        card_system: RectF::xywh(pad, 324.0, cw, 132.0),
+        card_system: RectF::xywh(pad, 324.0, cw, 157.0),
         switch_rows: [
             RectF::xywh(inner_x, 354.0, inner_w, 25.0),
             RectF::xywh(inner_x, 379.0, inner_w, 25.0),
             RectF::xywh(inner_x, 404.0, inner_w, 25.0),
+            RectF::xywh(inner_x, 429.0, inner_w, 25.0),
         ],
         switches: [
             RectF::xywh(inner_x + inner_w - 38.0, 356.5, 38.0, 20.0),
             RectF::xywh(inner_x + inner_w - 38.0, 381.5, 38.0, 20.0),
             RectF::xywh(inner_x + inner_w - 38.0, 406.5, 38.0, 20.0),
+            RectF::xywh(inner_x + inner_w - 38.0, 431.5, 38.0, 20.0),
         ],
-        version: RectF::xywh(inner_x, 434.0, inner_w, 18.0),
+        version: RectF::xywh(inner_x, 459.0, inner_w, 18.0),
 
-        btn_import: RectF::xywh(pad, 464.0, 168.0, 32.0),
-        btn_exit: RectF::xywh(w - pad - 208.0, 464.0, 92.0, 32.0),
-        btn_minimize: RectF::xywh(w - pad - 108.0, 464.0, 108.0, 32.0),
+        btn_import: RectF::xywh(pad, 489.0, 168.0, 32.0),
+        btn_exit: RectF::xywh(w - pad - 208.0, 489.0, 92.0, 32.0),
+        btn_minimize: RectF::xywh(w - pad - 108.0, 489.0, 108.0, 32.0),
     }
 }
 
@@ -164,6 +167,7 @@ fn hit_test_layout(layout: &SettingsLayout, x: f32, y: f32) -> Option<ControlId>
         ControlId::SwitchLive,
         ControlId::SwitchSound,
         ControlId::SwitchAutostart,
+        ControlId::SwitchDeleteAfterTranscription,
     ];
     for (row, id) in layout.switch_rows.iter().zip(switch_ids) {
         if row.contains(x, y) {
@@ -182,7 +186,7 @@ fn hit_test_layout(layout: &SettingsLayout, x: f32, y: f32) -> Option<ControlId>
     None
 }
 
-const FOCUS_ORDER: [ControlId; 10] = [
+const FOCUS_ORDER: [ControlId; 11] = [
     ControlId::HotkeyBtn,
     ControlId::ModeSeg(0),
     ControlId::LangSeg(0),
@@ -191,6 +195,7 @@ const FOCUS_ORDER: [ControlId; 10] = [
     ControlId::SwitchLive,
     ControlId::SwitchSound,
     ControlId::SwitchAutostart,
+    ControlId::SwitchDeleteAfterTranscription,
     ControlId::ImportBtn,
     ControlId::MinimizeBtn,
 ];
@@ -222,16 +227,17 @@ struct SettingsState {
     pressed: Option<ControlId>,
     focused: Option<ControlId>,
     tracking_mouse: bool,
-    switch_anim: [f32; 3],
+    switch_anim: [f32; 4],
     anim_timer_active: bool,
 }
 
 impl SettingsState {
-    fn switch_targets(&self) -> [f32; 3] {
+    fn switch_targets(&self) -> [f32; 4] {
         [
             if self.config.show_live_text { 1.0 } else { 0.0 },
             if self.config.sound_cues { 1.0 } else { 0.0 },
             if self.config.autostart { 1.0 } else { 0.0 },
+            if self.config.delete_after_transcription { 1.0 } else { 0.0 },
         ]
     }
 
@@ -311,6 +317,7 @@ impl SettingsWindow {
                 if initial_config.show_live_text { 1.0 } else { 0.0 },
                 if initial_config.sound_cues { 1.0 } else { 0.0 },
                 if initial_config.autostart { 1.0 } else { 0.0 },
+                if initial_config.delete_after_transcription { 1.0 } else { 0.0 },
             ];
 
             let state = Rc::new(RefCell::new(SettingsState {
@@ -635,6 +642,14 @@ fn activate_control(st: &mut SettingsState, id: ControlId) {
             st.sync_anim_timer();
             st.invalidate();
         }
+        ControlId::SwitchDeleteAfterTranscription => {
+            st.config.delete_after_transcription = !st.config.delete_after_transcription;
+            let _ = st
+                .action_tx
+                .send(SettingsAction::ConfigUpdated(st.config.clone()));
+            st.sync_anim_timer();
+            st.invalidate();
+        }
         ControlId::ImportBtn => {
             let _ = st.action_tx.send(SettingsAction::OpenImport);
         }
@@ -851,14 +866,15 @@ fn paint_settings(st: &mut SettingsState) {
             "Живой текст на плавающей панели",
             "Звуковой сигнал начала и конца записи",
             "Запускать вместе с Windows",
+            "Удалять запись и текст после распознавания",
         ];
         let switch_ids = [
             ControlId::SwitchLive,
             ControlId::SwitchSound,
             ControlId::SwitchAutostart,
+            ControlId::SwitchDeleteAfterTranscription,
         ];
-        for i in 0..3 {
-            let row = l.switch_rows[i];
+        for (i, row) in l.switch_rows.iter().enumerate() {
             let label_r = RectF {
                 left: row.left,
                 top: row.top,

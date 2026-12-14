@@ -33,7 +33,7 @@
 - **One-click download**: [Windows x64 (`dictor.exe`)](https://github.com/sefga/dictor-tinyasr/releases/latest/download/dictor.exe) · [macOS Apple Silicon (`Dictor-macos-arm64.dmg`)](https://github.com/sefga/dictor-tinyasr/releases/latest/download/Dictor-macos-arm64.dmg) · [macOS ZIP](https://github.com/sefga/dictor-tinyasr/releases/latest/download/Dictor-macos-arm64.zip) · [All release assets](https://github.com/sefga/dictor-tinyasr/releases/latest) *(on macOS 15+, ad-hoc release builds require either **System Settings → Privacy & Security → Open Anyway** or `xattr -dr com.apple.quarantine /Applications/Dictor.app` on first launch — see `Как открыть на Mac.txt` inside the `.dmg`)*
 - **Zero dependencies**: single portable ~37 MiB `dictor.exe` on Windows (static CRT `+crt-static`, no `VCRUNTIME140.dll`) and self-contained `Dictor.app` on macOS (system frameworks only; no Python, no Electron, no GPU/CUDA required).
 - **Built for weak / low-end CPUs**: reserves at least 1 CPU core for OS/audio (`threads = (cores - 1).clamp(1, 4)`), automatically enables `low_cpu` mode on `<= 4` logical cores while preserving full `beam = 4` finalization, defaults to `Auto (RU + EN)` for lower decoder load, and uses high-priority audio capture (`MMCSS "Audio"` on Windows, lock-free packet pooling across platforms) to survive `Xrun` bursts without losing speech.
-- **Data-safe & offline**: incremental WAV checkpointing + crash recovery, 15-minute hands-free cap, multi-format clipboard snapshot/restore (preserves screenshots/files/HTML/RTF), and pure-Rust offline file transcription via `Symphonia` (`MP3`, `Opus`, `M4A`, `WAV`, `FLAC`, `AAC`, `OGG`, `AIFF`, `CAF`, `MP4`, `WebM`, `MKV`).
+- **Offline dictation** — Dictor writes microphone audio to WAV during capture and saves the recognized text as TXT. After recognition completes, Dictor deletes these files by default. Dictation also has a 15-minute hands-free limit and restores the clipboard after pasting. Audio file import runs offline via Symphonia.
 - **License**: **GNU GPL v3.0 or later** (`GPL-3.0-or-later`).
 
 ---
@@ -54,7 +54,7 @@
      ```
   После запуска выдайте права **«Микрофон»** и **«Универсальный доступ»** (*Accessibility*). Данные хранятся в `~/Library/Application Support/TinyASR Desktop`.
 
-Настроек и баз рядом с бинарником не создаётся. В каталоге данных приложения хранятся пользовательские настройки, история последних 10 фраз, резервные WAV-записи и технический лог (строго без текста речи).
+В каталоге данных приложения хранятся настройки и технический лог. Во время диктовки звук записывается в WAV в папке `Recordings/`. После распознавания Диктор записывает результат в TXT и по умолчанию сразу удаляет файлы этой диктовки.
 
 ---
 
@@ -89,10 +89,8 @@
   - Подавление случайного открытия меню «Пуск» на Windows и перехват глобального сочетания через `CGEventTap` на macOS.
 - **Плавающая мини-панель без перехвата фокуса (`WS_EX_NOACTIVATE` / `NSWindowStyleMaskNonactivatingPanel`):** показывает уровень микрофона и живой текст поверх активного приложения.
 - **Безопасная вставка (`Ctrl+V` / `Cmd+V`):** независимо от раскладки клавиатуры, с предварительным сохранением и полным восстановлением переносимых форматов буфера обмена (текст, скриншоты/изображения, файлы, HTML/RTF) и маркером `org.nspasteboard.TransientType` на macOS.
-- **Защита длинной речи и аварийное восстановление:**
-  - Параллельная запись речи в 16 кГц WAV (`Recordings/` в каталоге данных приложения) с периодическими контрольными точками заголовка — при сбое или обрыве микрофона запись можно дораспознать через пункт меню *«Распознать последнюю незавершённую запись»*;
-  - Восстановление незавершённого `draft.json` при старте;
-  - Компактный ротируемый лог технических событий `app.log` (строго без записи распознанного текста и аудио).
+- **Удалять запись и текст после распознавания** — настройка включена по умолчанию и применяется со следующей диктовки. Диктор удаляет WAV, TXT и вспомогательные файлы этой диктовки после завершения распознавания. История и черновики в этом режиме отключены.
+- **Сохранение и восстановление** — если отключить настройку, Диктор оставляет WAV и TXT в папке записей. Отмена, ошибка распознавания или аварийное завершение могут оставить файлы на диске. Незавершённую диктовку можно распознать из меню при выключенном удалении. Диктор сохраняет технические события в `app.log`.
 - **Распознавание аудиофайлов офлайн (параллельно с диктовкой):** откройте *«Распознать аудио…»* в настройках или *«Распознать аудиофайл…»* в трее, перетащите файл в окно (или выберите в проводнике). Поддерживаются **MP3, Opus, M4A (AAC-LC и ALAC), WAV, FLAC, AAC, Ogg Vorbis, AIFF, CAF**, а также совместимые аудиодорожки **MP4, WebM и MKV**. *(Форматы AMR, WMA и проприетарные форматы диктофонов не поддерживаются.)* Расшифровка файла идёт в отдельном фоновом ASR-потоке (`tinyasr-import` с пониженным приоритетом CPU) поверх общей модели `Arc<Models>` и **не блокирует живую диктовку** (`tinyasr-dictation`) — как на Windows, так и на macOS можно одновременно расшифровывать длинный файл и диктовать текст горячей клавишей. Исходный файл открывается только на чтение; результат можно скопировать или сохранить в UTF-8 `.txt`.
 
 ---

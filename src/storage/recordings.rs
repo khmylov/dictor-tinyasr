@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::paths;
@@ -19,6 +19,7 @@ pub fn folder() -> io::Result<PathBuf> {
 pub struct Recording {
     path: PathBuf,
     data_bytes: AtomicU64,
+    created: AtomicBool,
 }
 
 impl Recording {
@@ -34,6 +35,7 @@ impl Recording {
                 std::process::id()
             )),
             data_bytes: AtomicU64::new(0),
+            created: AtomicBool::new(false),
         })
     }
 
@@ -56,6 +58,26 @@ impl Recording {
     pub fn save_partial(&self, text: &str) -> io::Result<()> {
         paths::atomic_write(&self.path.with_extension("partial.txt"), text.as_bytes())
     }
+
+    pub fn delete_files(&self) -> io::Result<()> {
+        if !self.created.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut first_error = None;
+        for path in [
+            self.path.clone(),
+            self.path.with_extension("txt"),
+            self.path.with_extension("status.txt"),
+            self.path.with_extension("partial.txt"),
+        ] {
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                first_error.get_or_insert(error);
+            }
+        }
+        first_error.map_or(Ok(()), Err)
+    }
 }
 
 pub struct RecordingWriter {
@@ -69,6 +91,7 @@ impl RecordingWriter {
     pub fn create(recording: Arc<Recording>) -> io::Result<Self> {
         fs::create_dir_all(recording.path.parent().unwrap())?;
         let mut file = File::create_new(&recording.path)?;
+        recording.created.store(true, Ordering::Release);
         file.write_all(&wav_header(0))?;
         file.sync_all()?;
         Ok(Self {
@@ -197,6 +220,7 @@ fn recover(path: PathBuf) -> io::Result<Option<Recording>> {
     Ok(Some(Recording {
         path,
         data_bytes: AtomicU64::new(bytes),
+        created: AtomicBool::new(false),
     }))
 }
 
@@ -233,7 +257,34 @@ mod tests {
             path: std::env::temp_dir()
                 .join(format!("tinyasr-test-{}-{id}.wav", std::process::id())),
             data_bytes: AtomicU64::new(0),
+            created: AtomicBool::new(false),
         })
+    }
+
+    #[test]
+    fn deletes_only_this_recording_and_its_sidecars() {
+        let recording = create_recording();
+        let other = create_recording();
+        let mut writer = RecordingWriter::create(recording.clone()).unwrap();
+        writer.append(&[0.5, -0.5]).unwrap();
+        writer.finish().unwrap();
+        let mut other_writer = RecordingWriter::create(other.clone()).unwrap();
+        other_writer.append(&[0.5, -0.5]).unwrap();
+        other_writer.finish().unwrap();
+        recording.save_text("Распознанный текст").unwrap();
+        recording.save_status("Статус").unwrap();
+        recording.save_partial("Черновик").unwrap();
+        other.save_text("Другая запись").unwrap();
+
+        recording.delete_files().unwrap();
+        recording.delete_files().unwrap();
+        assert!(!recording.path().exists());
+        for extension in ["txt", "partial.txt", "status.txt"] {
+            assert!(!recording.path().with_extension(extension).exists());
+        }
+        assert!(other.path().with_extension("txt").exists());
+        assert!(other.path().exists());
+        other.delete_files().unwrap();
     }
 
     #[test]

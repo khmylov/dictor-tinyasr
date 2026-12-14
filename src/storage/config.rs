@@ -59,6 +59,7 @@ pub struct UserConfig {
     pub sound_cues: bool,
     pub autostart: bool,
     pub persist_history: bool,
+    pub delete_after_transcription: bool,
 }
 
 impl Default for UserConfig {
@@ -75,6 +76,7 @@ impl Default for UserConfig {
             sound_cues: true,
             autostart: false,
             persist_history: true,
+            delete_after_transcription: true,
         }
     }
 }
@@ -157,6 +159,7 @@ mod tests {
             first_run_completed: true,
             language_mode: LanguageMode::Ru,
             sound_cues: false,
+            delete_after_transcription: false,
             ..Default::default()
         };
         cfg.save_to(&path).expect("save config");
@@ -179,6 +182,7 @@ mod tests {
             assert_eq!(config.language_mode, LanguageMode::Auto);
             assert!(!config.sound_cues);
             assert!(config.first_run_completed);
+            assert!(config.delete_after_transcription);
         }
         assert_eq!(LanguageMode::Auto.tinyasr_langs(), &["ru", "en"]);
         assert_eq!(LanguageMode::Ru.tinyasr_langs(), &["ru"]);

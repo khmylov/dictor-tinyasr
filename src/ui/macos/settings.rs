@@ -71,6 +71,7 @@ struct SettingsState {
     sw_live: Retained<DictorSwitchView>,
     sw_sound: Retained<DictorSwitchView>,
     sw_autostart: Retained<DictorSwitchView>,
+    sw_delete_after_transcription: Retained<DictorSwitchView>,
 }
 
 struct SettingsTargetIvars {
@@ -169,7 +170,7 @@ impl SettingsWindow {
         mtm: MainThreadMarker,
     ) -> Result<Self, String> {
         let w = SettingsLayoutMetrics::WIDTH as f64; // 460
-        let h = 526.0_f64;
+        let h = 551.0_f64;
         let pad = SettingsLayoutMetrics::PAD_X as f64;
         let cw = w - pad * 2.0; // 428
         let r_card = SettingsLayoutMetrics::CARD_RADIUS as f64;
@@ -386,7 +387,7 @@ impl SettingsWindow {
         card2.addSubview(&btn_mic_test);
 
         // Карточка 3: Система
-        let card3 = DictorCardView::new(rect(pad, 340.0, cw, 132.0), r_card, mtm);
+        let card3 = DictorCardView::new(rect(pad, 340.0, cw, 157.0), r_card, mtm);
         content.addSubview(&card3);
         add_styled_label(
             &card3,
@@ -445,10 +446,23 @@ impl SettingsWindow {
                 }
             }),
         );
+        let slot4 = state_slot.clone();
+        let sw_delete_after_transcription = make_switch(
+            104.0,
+            "Удалять запись и текст после распознавания",
+            initial_config.delete_after_transcription,
+            Box::new(move |on| {
+                if let Some(rc) = slot4.borrow().as_ref() {
+                    let mut st = rc.borrow_mut();
+                    st.config.delete_after_transcription = on;
+                    emit_config_update(&st);
+                }
+            }),
+        );
         add_styled_label(
             &card3,
             concat!("Версия v", env!("CARGO_PKG_VERSION")),
-            rect(12.0, 108.0, cw - 24.0, 18.0),
+            rect(12.0, 133.0, cw - 24.0, 18.0),
             11.5,
             false,
             true,
@@ -459,7 +473,7 @@ impl SettingsWindow {
         // Футер
         let slot_imp = state_slot.clone();
         let btn_import = DictorButtonView::new(
-            rect(pad, 482.0, 168.0, 32.0),
+            rect(pad, 507.0, 168.0, 32.0),
             "Распознать аудио…",
             MacButtonStyle::Secondary,
             Some(MacIconKind::AudioFile),
@@ -476,7 +490,7 @@ impl SettingsWindow {
 
         let slot_exit = state_slot.clone();
         let btn_exit = DictorButtonView::new(
-            rect(w - pad - 208.0, 482.0, 92.0, 32.0),
+            rect(w - pad - 208.0, 507.0, 92.0, 32.0),
             "Выход",
             MacButtonStyle::GhostDanger,
             None,
@@ -493,7 +507,7 @@ impl SettingsWindow {
 
         let slot_min = state_slot.clone();
         let btn_minimize = DictorButtonView::new(
-            rect(w - pad - 108.0, 482.0, 108.0, 32.0),
+            rect(w - pad - 108.0, 507.0, 108.0, 32.0),
             "Скрыть",
             MacButtonStyle::Primary,
             None,
@@ -536,6 +550,7 @@ impl SettingsWindow {
             sw_live,
             sw_sound,
             sw_autostart,
+            sw_delete_after_transcription,
         }));
         *state_slot.borrow_mut() = Some(state.clone());
         *target.ivars().state.borrow_mut() = Some(state.clone());
@@ -807,4 +822,6 @@ fn sync_controls_from_state(st: &mut SettingsState) {
     st.sw_live.set_checked(st.config.show_live_text);
     st.sw_sound.set_checked(st.config.sound_cues);
     st.sw_autostart.set_checked(st.config.autostart);
+    st.sw_delete_after_transcription
+        .set_checked(st.config.delete_after_transcription);
 }

@@ -151,6 +151,7 @@ pub(crate) struct AppCoordinator {
     active_session_id: u64,
     active_cancel_flag: Option<Arc<AtomicBool>>,
     active_recording: Option<Arc<Recording>>,
+    active_delete_after_transcription: bool,
     capture_started_at: Option<Instant>,
     capture_target: Option<WindowTarget>,
     draft_path: Option<PathBuf>,
@@ -165,6 +166,14 @@ pub(crate) struct AppCoordinator {
 impl AppCoordinator {
     fn init_storage() -> (UserConfig, HistoryStore, Option<PathBuf>, bool) {
         let config = UserConfig::load_default_location();
+        let (history, draft_path, recovered) = Self::load_history(&config);
+        (config, history, draft_path, recovered)
+    }
+
+    fn load_history(config: &UserConfig) -> (HistoryStore, Option<PathBuf>, bool) {
+        if config.delete_after_transcription {
+            return (HistoryStore::default(), None, false);
+        }
         let mut history = if config.persist_history {
             HistoryStore::load_default_location()
         } else {
@@ -199,7 +208,7 @@ impl AppCoordinator {
         } else {
             None
         };
-        (config, history, draft_path, recovered_draft)
+        (history, draft_path, recovered_draft)
     }
 
     #[cfg(target_os = "macos")]
@@ -283,6 +292,7 @@ impl AppCoordinator {
             active_session_id: 0,
             active_cancel_flag: None,
             active_recording: None,
+            active_delete_after_transcription: false,
             capture_started_at: None,
             capture_target: None,
             draft_path,
@@ -421,7 +431,9 @@ impl AppCoordinator {
                 "audio",
                 "Hands-free capture reached the 15 minute limit",
             );
-            self.session_status = Some(OverlayPhase::Notice("15 минут записи сохранены.".into()));
+            self.session_status = Some(OverlayPhase::Notice(
+                "Запись остановлена по лимиту в 15 минут.".into(),
+            ));
             self.stop_capture(self.original_target(), false);
             chime::play_stop(self.config.sound_cues);
         }
@@ -451,6 +463,13 @@ impl AppCoordinator {
     fn sync_tray_history(&mut self) {
         #[cfg(target_os = "macos")]
         self.tray.set_history(&self.history.items);
+    }
+
+    fn reload_history(&mut self) {
+        let (history, draft_path, _) = Self::load_history(&self.config);
+        self.history = history;
+        self.draft_path = draft_path;
+        self.sync_tray_history();
     }
 
     fn toggle_pause(&mut self) {
@@ -484,6 +503,7 @@ impl AppCoordinator {
         let cancel_flag = Arc::new(AtomicBool::new(false));
         self.active_cancel_flag = Some(cancel_flag.clone());
         self.active_recording = Some(recording.clone());
+        self.active_delete_after_transcription = self.config.delete_after_transcription;
         self.asr_failed = false;
         self.session_status = None;
         self.error_hide_ticks = 0;
@@ -580,10 +600,11 @@ impl AppCoordinator {
         if self.session_status.is_none()
             && let Some(mut warning) = outcome.warning()
         {
-            if self
-                .active_recording
-                .as_ref()
-                .is_some_and(|recording| recording.has_audio())
+            if !self.active_delete_after_transcription
+                && self
+                    .active_recording
+                    .as_ref()
+                    .is_some_and(|recording| recording.has_audio())
             {
                 warning.push_str(" Принятый звук сохранён в папке записей.");
             }
@@ -621,6 +642,12 @@ impl AppCoordinator {
 
     fn recover_recording(&mut self) {
         if self.state != DictationState::Idle {
+            return;
+        }
+        if self.config.delete_after_transcription {
+            self.show_status(OverlayPhase::Notice(
+                "Для восстановления отключите удаление записей в настройках.".into(),
+            ));
             return;
         }
         match recordings::latest_unfinished() {
@@ -720,14 +747,26 @@ impl AppCoordinator {
                     recording.has_audio() && recording.save_text(&text).is_ok()
                 });
                 if !transcript_saved && !text.trim().is_empty() {
-                    self.session_status = Some(OverlayPhase::Error(
-                        "Не удалось записать TXT. WAV можно распознать повторно.".into(),
-                    ));
+                    let message = if self.active_delete_after_transcription {
+                        "Не удалось записать TXT."
+                    } else {
+                        "Не удалось записать TXT. WAV можно распознать повторно."
+                    };
+                    self.session_status = Some(OverlayPhase::Error(message.into()));
                     log_event(
                         LogLevel::Error,
                         "storage",
                         "Could not save final transcript",
                     );
+                }
+                if self.active_delete_after_transcription
+                    && let Some(recording) = &self.active_recording
+                    && let Err(error) = recording.delete_files()
+                {
+                    self.session_status = Some(OverlayPhase::Error(format!(
+                        "Не удалось удалить файлы записи: {error}"
+                    )));
+                    log_event(LogLevel::Warn, "storage", "Could not delete dictation files");
                 }
                 if text.trim().is_empty() {
                     if matches!(self.session_status, Some(OverlayPhase::Notice(_))) {
@@ -738,15 +777,17 @@ impl AppCoordinator {
                     self.end_session();
                     return;
                 }
-                self.history.push_phrase(&text, language);
-                self.sync_tray_history();
-                let history_saved =
-                    !self.config.persist_history || self.history.save_default_location().is_ok();
-                if transcript_saved
-                    && history_saved
-                    && let Some(path) = &self.draft_path
-                {
-                    let _ = DraftSession::clear(path);
+                if !self.active_delete_after_transcription {
+                    self.history.push_phrase(&text, language);
+                    self.sync_tray_history();
+                    let history_saved = !self.config.persist_history
+                        || self.history.save_default_location().is_ok();
+                    if transcript_saved
+                        && history_saved
+                        && let Some(path) = &self.draft_path
+                    {
+                        let _ = DraftSession::clear(path);
+                    }
                 }
 
                 let Some(target) = paste_target else {
@@ -808,9 +849,13 @@ impl AppCoordinator {
     fn end_session(&mut self) {
         self.active_cancel_flag = None;
         self.active_recording = None;
+        self.overlay_model.live_text.clear();
         self.capture_started_at = None;
         self.capture_target = None;
         self.state = DictationState::Idle;
+        if self.active_delete_after_transcription != self.config.delete_after_transcription {
+            self.reload_history();
+        }
         self.set_tray_state();
         PlatformKeyboardHook::mark_finalization_done();
         self.overlay.hide();
@@ -846,6 +891,8 @@ impl AppCoordinator {
             SettingsAction::ConfigUpdated(new_cfg) => {
                 let autostart_changed = new_cfg.autostart != self.config.autostart;
                 let device_changed = new_cfg.input_device_id != self.config.input_device_id;
+                let retention_changed =
+                    new_cfg.delete_after_transcription != self.config.delete_after_transcription;
                 let hotkey_changed = new_cfg.hotkey != self.config.hotkey
                     || new_cfg.trigger_mode != self.config.trigger_mode
                     || new_cfg.hold_threshold_ms != self.config.hold_threshold_ms;
@@ -854,6 +901,9 @@ impl AppCoordinator {
                 }
                 self.config = new_cfg.sanitized();
                 let _ = self.config.save_default_location();
+                if retention_changed && self.state == DictationState::Idle {
+                    self.reload_history();
+                }
 
                 PlatformKeyboardHook::update_config(
                     self.config.hotkey.clone(),
@@ -1147,6 +1197,7 @@ mod win32_runner {
             active_session_id: 0,
             active_cancel_flag: None,
             active_recording: None,
+            active_delete_after_transcription: false,
             capture_started_at: None,
             capture_target: None,
             draft_path,

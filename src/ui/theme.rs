@@ -156,7 +156,7 @@ pub struct SettingsLayoutMetrics;
 
 impl SettingsLayoutMetrics {
     pub const WIDTH: f32 = 460.0;
-    pub const HEIGHT: f32 = 510.0;
+    pub const HEIGHT: f32 = 535.0;
     pub const PAD_X: f32 = 16.0;
     pub const PAD_Y: f32 = 14.0;
     pub const CARD_GAP: f32 = 10.0;

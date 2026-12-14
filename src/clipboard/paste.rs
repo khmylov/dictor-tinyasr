@@ -176,9 +176,7 @@ mod imp {
                 }
                 // Сохраняем стандартные переносимые форматы и зарегистрированные HGLOBAL-форматы (RTF, HTML и т.д.).
                 if !matches!(format, 1..=2 | 4..=17 | 0xC000..=0xFFFF) {
-                    return Err(
-                        "Формат буфера обмена нельзя сохранить. Фраза доступна в трее.".into(),
-                    );
+                    return Err("Формат буфера обмена нельзя сохранить.".into());
                 }
                 let source =
                     unsafe { GetClipboardData(format) }.map_err(|error| error.to_string())?;
@@ -218,7 +216,7 @@ mod imp {
             .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
         {
             if Instant::now() >= deadline {
-                return Err("Клавиши не отпущены. Фраза доступна в трее.".into());
+                return Err("Клавиши не отпущены.".into());
             }
             thread::sleep(Duration::from_millis(8));
         }
@@ -245,7 +243,7 @@ mod imp {
 
     fn send_ctrl_v(target: HWND) -> Result<(), String> {
         if unsafe { GetForegroundWindow() } != target {
-            return Err("Активное окно сменилось. Фраза доступна в трее.".into());
+            return Err("Активное окно сменилось.".into());
         }
         let inputs = [
             make_key_input(VK_CONTROL, false),
@@ -260,16 +258,16 @@ mod imp {
         if sent > 0 {
             let _ = unsafe { SendInput(&inputs[sent.max(2)..], size_of::<INPUT>() as i32) };
         }
-        Err("Windows не приняла команду вставки. Фраза доступна в трее.".into())
+        Err("Windows не приняла команду вставки.".into())
     }
 
     fn paste(text: &str, target: HWND) -> Result<(), String> {
         if target.is_invalid() {
-            return Err("Нет активного окна. Фраза доступна в трее.".into());
+            return Err("Нет активного окна.".into());
         }
         wait_for_modifiers()?;
         if unsafe { GetForegroundWindow() } != target {
-            return Err("Активное окно сменилось. Фраза доступна в трее.".into());
+            return Err("Активное окно сменилось.".into());
         }
         let owner = ClipboardOwner::new()?;
         let data = ClipboardData::text(text)?;
@@ -431,7 +429,7 @@ mod imp {
             .any(|&kc| CGEventSource::key_state(CGEventSourceStateID::CombinedSessionState, kc))
         {
             if Instant::now() >= deadline {
-                return Err("Клавиши не отпущены. Фраза доступна в меню.".into());
+                return Err("Клавиши не отпущены.".into());
             }
             thread::sleep(Duration::from_millis(8));
         }
@@ -440,7 +438,7 @@ mod imp {
 
     fn post_cmd_v(target_pid: WindowTarget) -> Result<(), String> {
         if current_target() != Some(target_pid) {
-            return Err("Активное окно сменилось. Фраза доступна в меню.".into());
+            return Err("Активное окно сменилось.".into());
         }
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .or_else(|| CGEventSource::new(CGEventSourceStateID::HIDSystemState));
@@ -478,19 +476,19 @@ mod imp {
 
     fn paste(text: &str, target_pid: WindowTarget) -> Result<(), String> {
         if target_pid <= 0 {
-            return Err("Нет активного окна. Фраза доступна в меню.".into());
+            return Err("Нет активного окна.".into());
         }
         if !is_accessibility_trusted() {
-            return Err("Нет прав «Универсальный доступ». Фраза доступна в меню.".into());
+            return Err("Нет прав «Универсальный доступ».".into());
         }
         wait_for_modifiers()?;
         if current_target() != Some(target_pid) {
-            return Err("Активное окно сменилось. Фраза доступна в меню.".into());
+            return Err("Активное окно сменилось.".into());
         }
 
         let pb = NSPasteboard::generalPasteboard();
         if pb.accessBehavior() == NSPasteboardAccessBehavior::AlwaysDeny {
-            return Err("Доступ к буферу обмена запрещён. Фраза доступна в меню.".into());
+            return Err("Доступ к буферу обмена запрещён.".into());
         }
         let previous = snapshot_pasteboard(&pb);
 

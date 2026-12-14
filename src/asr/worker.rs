@@ -513,6 +513,7 @@ fn run_dictation_loop(
                 let lang = cur
                     .last_lang
                     .or_else(|| Some(cur.session.lang().to_string()));
+                drop(cur.reader);
                 emit(AsrUiEvent::Completed {
                     session_id,
                     text: final_text,
