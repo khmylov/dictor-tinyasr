@@ -7,33 +7,6 @@ on:
     branches: [master]
 
 jobs:
-  windows:
-    name: Windows (x86_64-pc-windows-msvc)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Check
-        run: cargo check --all-targets --locked
-      - name: Clippy
-        run: cargo clippy --no-deps --all-targets --locked -- -D warnings
-      - name: Test (release)
-        run: cargo test --release --locked
-      - name: Build release binary
-        run: cargo build --release --locked
-      - name: Verify PE binary exists
-        shell: pwsh
-        run: |
-          $bin = Get-Item "target\release\dictor.exe"
-          Write-Host "Built dictor.exe ($($bin.Length) bytes)"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dictor-windows-x64
-          path: target/release/dictor.exe
-
   macos:
     name: macOS (Apple Silicon arm64)
     runs-on: macos-15
